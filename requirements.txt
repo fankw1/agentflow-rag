@@ -6,3 +6,7 @@ langchain-community
 python-dotenv
 loguru
 openai
+pypdf
+tiktoken
+chromadb
+sentence-transformers
