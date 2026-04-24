@@ -9,4 +9,7 @@ openai
 pypdf
 tiktoken
 chromadb
+dashscope
+tenacity
+pydantic
 sentence-transformers
