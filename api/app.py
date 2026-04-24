@@ -1,11 +1,12 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from agents.writer_agent import write_answer
+
 from rag.qa_chain import rag_answer
 from rag.qa_chain import rag_answer_with_memory
 from memory.conversation_memory import clear_history
 from schemas.chat import ChatRequest, ChatResponse
 from config.logger import logger
+from services.agent_service import run_agent
 
 app = FastAPI(
     title="AgentFlow-RAG",
@@ -21,9 +22,10 @@ class RagRequest(BaseModel):
     question: str
 
 class RagMemoryRequest(BaseModel):
-
     question: str
     session_id: str
+class AgentRequest(BaseModel):
+    question: str
 
 @app.get("/")
 def root():
@@ -34,17 +36,6 @@ def root():
 def health():
     return {"status": "ok"}
 
-
-@app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
-    try:
-        logger.info(f"收到问题: {req.question}")
-        answer = write_answer(req.question)
-        logger.info("回答生成成功")
-        return ChatResponse(answer=answer)
-    except Exception as e:
-        logger.error(f"/chat 接口异常: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
 @app.post("/rag/chat")
 def rag_chat(req: RagRequest):
     try:
@@ -70,3 +61,11 @@ def clear_memory(session_id: str):
     return {
         "message": f"session {session_id} memory cleared"
     }
+@app.post("/agent/run")
+def agent_run(req: AgentRequest):
+    try:
+        result = run_agent(req.question)
+        return result
+    except Exception as e:
+        logger.error(f"/agent/run 接口异常: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
