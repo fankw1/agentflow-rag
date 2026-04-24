@@ -1,10 +1,27 @@
 from agents.llm import call_llm
 
 
-def write_answer(question: str) -> str:
-    prompt = f"""
-请用简洁、清晰的中文回答下面的问题：
+def writer_agent(
+    question: str,
+    context: str
+):
 
+    prompt = f"""
+你是一个专业知识库问答助手。
+
+知识库资料：
+{context}
+
+用户问题：
 {question}
+
+请基于知识库回答。
 """
-    return call_llm(prompt)
+
+    answer = call_llm(
+        prompt=prompt,
+        temperature=0.2,
+        max_tokens=1000
+    )
+
+    return answer
