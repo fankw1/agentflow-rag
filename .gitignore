@@ -1,18 +1,35 @@
 # Python
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 
-# 虚拟环境
+# Virtual env
 venv/
+.env/
+.venv/
 
-# 环境变量
+# Environment
 .env
 
-# 日志
+# Logs
 logs/
+*.log
+
+# Chroma vector db
+chroma_db/
+qwen_vector_db/
+
+# Model cache
+models/
 
 # IDE
 .vscode/
+.idea/
 
 # OS
 .DS_Store
+Thumbs.db
+
+# Test cache
+.pytest_cache/

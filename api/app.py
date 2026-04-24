@@ -2,6 +2,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from agents.writer_agent import write_answer
 from rag.qa_chain import rag_answer
+from rag.qa_chain import rag_answer_with_memory
+from memory.conversation_memory import clear_history
 from schemas.chat import ChatRequest, ChatResponse
 from config.logger import logger
 
@@ -17,6 +19,11 @@ class ChatRequest(BaseModel):
 
 class RagRequest(BaseModel):
     question: str
+
+class RagMemoryRequest(BaseModel):
+
+    question: str
+    session_id: str
 
 @app.get("/")
 def root():
@@ -46,3 +53,20 @@ def rag_chat(req: RagRequest):
     except Exception as e:
         logger.error(f"/rag/chat 接口异常: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+@app.post("/rag/chat_memory")
+def rag_chat_memory(
+    req: RagMemoryRequest
+):
+
+    result = rag_answer_with_memory(
+        question=req.question,
+        session_id=req.session_id
+    )
+    return result
+
+@app.delete("/memory/{session_id}")
+def clear_memory(session_id: str):
+    clear_history(session_id)
+    return {
+        "message": f"session {session_id} memory cleared"
+    }
