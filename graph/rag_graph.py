@@ -57,6 +57,11 @@ def writer_node(state):
 
 
 def reviewer_node(state):
+    if state.get("decision") == "chat":
+        return {
+            "reviewed_answer": state.get("answer", "")
+        }
+
     reviewed_answer = reviewer_agent(
         question=state["question"],
         answer=state["answer"],
@@ -66,7 +71,6 @@ def reviewer_node(state):
     return {
         "reviewed_answer": reviewed_answer
     }
-
 
 def tool_node(state):
     answer = tool_agent(
