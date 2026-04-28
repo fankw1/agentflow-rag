@@ -2,13 +2,13 @@ import os
 import shutil
 
 from fastapi import FastAPI, HTTPException, File, UploadFile
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
 from rag.qa_chain import rag_answer
 from rag.qa_chain import rag_answer_with_memory
 from memory.conversation_memory import clear_history
-from schemas.chat import ChatRequest, ChatResponse
 from config.logger import logger
 from services.agent_service import run_agent
 
@@ -16,11 +16,15 @@ from rag.loader import load_documents
 from rag.splitter import split_documents
 from rag.vector_store import build_vector_store, get_collection
 
+from db.database import SessionLocal
+from db.models import Document, AgentRun
+
 app = FastAPI(
     title="AgentFlow-RAG",
     version="0.1.0",
     description="基于 LangGraph 的多 Agent RAG 智能知识助手"
 )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -32,18 +36,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-class ChatRequest(BaseModel):
-    question: str
+os.makedirs("uploads", exist_ok=True)
+
+app.mount(
+    "/uploads",
+    StaticFiles(directory="uploads"),
+    name="uploads"
+)
 
 
 class RagRequest(BaseModel):
     question: str
 
+
 class RagMemoryRequest(BaseModel):
     question: str
     session_id: str
+
+
 class AgentRequest(BaseModel):
     question: str
+    source: str | None = None
 
 @app.get("/")
 def root():
@@ -54,24 +67,29 @@ def root():
 def health():
     return {"status": "ok"}
 
+
 @app.post("/rag/chat")
 def rag_chat(req: RagRequest):
     try:
         result = rag_answer(req.question)
         return result
     except Exception as e:
-        logger.error(f"/rag/chat 接口异常: {str(e)}")
+        logger.exception("/rag/chat 接口异常")
         raise HTTPException(status_code=500, detail=str(e))
-@app.post("/rag/chat_memory")
-def rag_chat_memory(
-    req: RagMemoryRequest
-):
 
-    result = rag_answer_with_memory(
-        question=req.question,
-        session_id=req.session_id
-    )
-    return result
+
+@app.post("/rag/chat_memory")
+def rag_chat_memory(req: RagMemoryRequest):
+    try:
+        result = rag_answer_with_memory(
+            question=req.question,
+            session_id=req.session_id
+        )
+        return result
+    except Exception as e:
+        logger.exception("/rag/chat_memory 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.delete("/memory/{session_id}")
 def clear_memory(session_id: str):
@@ -79,16 +97,28 @@ def clear_memory(session_id: str):
     return {
         "message": f"session {session_id} memory cleared"
     }
+
+
 @app.post("/agent/run")
 def agent_run(req: AgentRequest):
     try:
         logger.info(f"/agent/run 收到问题: {req.question}")
-        result = run_agent(req.question)
-        logger.info(f"/agent/run 执行成功: decision={result.get('decision')}")
+
+        result = run_agent(
+            question=req.question,
+            source=req.source
+        )
+
+        logger.info(
+            f"/agent/run 执行成功: decision={result.get('decision')}"
+        )
+
         return result
+
     except Exception as e:
-        logger.error(f"/agent/run 接口异常: {str(e)}")
+        logger.exception("/agent/run 接口异常")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/knowledge/upload")
 def upload_knowledge(file: UploadFile = File(...)):
@@ -108,17 +138,46 @@ def upload_knowledge(file: UploadFile = File(...)):
 
         documents = load_documents(file_path)
         chunks = split_documents(documents)
-        build_vector_store(chunks)
+
+        result = build_vector_store(
+            chunks,
+            source_name=file.filename
+        )
+
+        written = result.get("written", len(chunks))
+
+        db = SessionLocal()
+
+        try:
+            doc = Document(
+                filename=file.filename,
+                source=file_path,
+                file_type=os.path.splitext(file.filename)[1].replace(".", ""),
+                chunks=written,
+                status="active"
+            )
+
+            db.add(doc)
+            db.commit()
+            db.refresh(doc)
+
+            document_id = doc.id
+
+        finally:
+            db.close()
 
         return {
             "message": "知识库上传并构建成功",
+            "document_id": document_id,
             "filename": file.filename,
-            "chunks": len(chunks)
+            "chunks": len(chunks),
+            "written": written
         }
 
     except Exception as e:
-        logger.error(f"/knowledge/upload 接口异常: {str(e)}")
+        logger.exception("/knowledge/upload 接口异常")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/knowledge/list")
 def list_knowledge():
@@ -137,7 +196,6 @@ def list_knowledge():
 
             source = meta.get("source", "unknown")
 
-            # 兼容 Windows 路径和 Linux 路径
             filename = os.path.basename(
                 str(source).replace("\\", "/")
             )
@@ -158,16 +216,11 @@ def list_knowledge():
 
     except Exception as e:
         logger.exception("/knowledge/list 接口异常")
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.delete("/knowledge/delete")
 def delete_knowledge(source: str):
-    """
-    删除指定文件对应的知识库
-    """
-
     try:
         collection = get_collection()
 
@@ -181,7 +234,6 @@ def delete_knowledge(source: str):
         ids_to_delete = []
 
         for i, meta in enumerate(metadatas):
-
             if not meta:
                 continue
 
@@ -195,10 +247,27 @@ def delete_knowledge(source: str):
                 ids_to_delete.append(ids[i])
 
         if ids_to_delete:
-
             collection.delete(
                 ids=ids_to_delete
             )
+
+        db = SessionLocal()
+
+        try:
+            docs = (
+                db.query(Document)
+                .filter(Document.filename == source)
+                .filter(Document.status == "active")
+                .all()
+            )
+
+            for doc in docs:
+                doc.status = "deleted"
+
+            db.commit()
+
+        finally:
+            db.close()
 
         return {
             "message": f"{source} 删除成功",
@@ -207,8 +276,143 @@ def delete_knowledge(source: str):
 
     except Exception as e:
         logger.exception("/knowledge/delete 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
+
+@app.get("/db/documents")
+def list_db_documents():
+    try:
+        db = SessionLocal()
+
+        try:
+            docs = (
+                db.query(Document)
+                .order_by(Document.id.desc())
+                .all()
+            )
+
+            return {
+                "documents": [
+                    {
+                        "id": doc.id,
+                        "filename": doc.filename,
+                        "source": doc.source,
+                        "file_type": doc.file_type,
+                        "chunks": doc.chunks,
+                        "status": doc.status,
+                        "created_at": doc.created_at.isoformat()
+                        if doc.created_at else None
+                    }
+                    for doc in docs
+                ],
+                "count": len(docs)
+            }
+
+        finally:
+            db.close()
+
+    except Exception as e:
+        logger.exception("/db/documents 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/db/agent-runs")
+def list_agent_runs(limit: int = 20):
+    try:
+        db = SessionLocal()
+
+        try:
+            runs = (
+                db.query(AgentRun)
+                .order_by(AgentRun.id.desc())
+                .limit(limit)
+                .all()
+            )
+
+            return {
+                "runs": [
+                    {
+                        "id": run.id,
+                        "question": run.question,
+                        "decision": run.decision,
+                        "latency_ms": run.latency_ms,
+                        "source_count": run.source_count,
+                        "status": run.status,
+                        "error_message": run.error_message,
+                        "created_at": run.created_at.isoformat()
+                        if run.created_at else None
+                    }
+                    for run in runs
+                ],
+                "count": len(runs)
+            }
+
+        finally:
+            db.close()
+
+    except Exception as e:
+        logger.exception("/db/agent-runs 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
+@app.get("/db/metrics")
+def db_metrics():
+    try:
+        db = SessionLocal()
+
+        try:
+            total_runs = db.query(AgentRun).count()
+
+            success_runs = (
+                db.query(AgentRun)
+                .filter(AgentRun.status == "success")
+                .count()
+            )
+
+            failed_runs = (
+                db.query(AgentRun)
+                .filter(AgentRun.status == "failed")
+                .count()
+            )
+
+            active_docs = (
+                db.query(Document)
+                .filter(Document.status == "active")
+                .count()
+            )
+
+            deleted_docs = (
+                db.query(Document)
+                .filter(Document.status == "deleted")
+                .count()
+            )
+
+            runs = db.query(AgentRun).all()
+
+            avg_latency = 0
+
+            if runs:
+                latencies = [
+                    run.latency_ms
+                    for run in runs
+                    if run.latency_ms is not None
+                ]
+
+                if latencies:
+                    avg_latency = round(
+                        sum(latencies) / len(latencies),
+                        2
+                    )
+
+            return {
+                "total_runs": total_runs,
+                "success_runs": success_runs,
+                "failed_runs": failed_runs,
+                "active_documents": active_docs,
+                "deleted_documents": deleted_docs,
+                "avg_latency_ms": avg_latency
+            }
+
+        finally:
+            db.close()
+
+    except Exception as e:
+        logger.exception("/db/metrics 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))

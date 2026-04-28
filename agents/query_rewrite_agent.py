@@ -2,10 +2,6 @@ from agents.llm import call_llm
 
 
 def query_rewrite_agent(question: str) -> str:
-    """
-    将用户问题改写成更适合知识库检索的完整问题
-    """
-
     prompt = f"""
 你是一个知识库检索优化 Agent。
 
@@ -21,10 +17,19 @@ def query_rewrite_agent(question: str) -> str:
 {question}
 """
 
-    result = call_llm(
-        prompt=prompt,
-        temperature=0.1,
-        max_tokens=200
-    )
+    try:
+        result = call_llm(
+            prompt=prompt,
+            temperature=0.1,
+            max_tokens=200
+        )
 
-    return result.strip()
+        rewritten = result.strip()
+
+        if rewritten:
+            return rewritten
+
+        return question
+
+    except Exception:
+        return question

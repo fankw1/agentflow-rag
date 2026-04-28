@@ -3,22 +3,37 @@ from agents.query_rewrite_agent import query_rewrite_agent
 from rag.reranker import rerank_docs
 from rag.retriever import search_docs
 
-def retriever_agent(question: str):
+def retriever_agent(
+    question: str,
+    source: str | None = None
+):
     rewritten_question = query_rewrite_agent(question)
 
     print("原始问题：", question)
     print("改写问题：", rewritten_question)
+    print("指定 source：", source)
 
     docs = search_docs(
         query=rewritten_question,
-        k=5
+        k=5,
+        source=source
     )
+
+    if docs is None:
+        docs = []
+
+    print("检索结果数量：", len(docs))
 
     reranked_docs = rerank_docs(
         question=rewritten_question,
         docs=docs,
         top_k=3
     )
+
+    if reranked_docs is None:
+        reranked_docs = []
+
+    print("重排后数量：", len(reranked_docs))
 
     return reranked_docs
 

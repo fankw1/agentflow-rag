@@ -10,6 +10,8 @@ from agents.tool_agent import tool_agent
 
 from rag.qa_chain import build_context
 
+source: str | None
+
 
 class GraphState(TypedDict):
     question: str
@@ -32,7 +34,8 @@ def planner_node(state):
 
 def retriever_node(state):
     docs = retriever_agent(
-        state["question"]
+        question=state["question"],
+        source=state.get("source")
     )
 
     context = build_context(
@@ -62,15 +65,21 @@ def reviewer_node(state):
             "reviewed_answer": state.get("answer", "")
         }
 
-    reviewed_answer = reviewer_agent(
-        question=state["question"],
-        answer=state["answer"],
-        context=state.get("context", "")
-    )
+    try:
+        reviewed_answer = reviewer_agent(
+            question=state["question"],
+            answer=state["answer"],
+            context=state.get("context", "")
+        )
 
-    return {
-        "reviewed_answer": reviewed_answer
-    }
+        return {
+            "reviewed_answer": reviewed_answer
+        }
+
+    except Exception:
+        return {
+            "reviewed_answer": state.get("answer", "")
+        }
 
 def tool_node(state):
     answer = tool_agent(

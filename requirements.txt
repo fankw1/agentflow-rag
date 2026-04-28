@@ -13,3 +13,5 @@ dashscope
 tenacity
 pydantic
 sentence-transformers
+sqlalchemy
+psycopg2-binary
