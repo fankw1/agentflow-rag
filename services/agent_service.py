@@ -1,10 +1,15 @@
 import os
 import time
 
+from agents.translator_agent import translate_to_english
+from agents.memory_extractor_agent import extract_memory
 from graph.rag_graph import build_graph
 
 from db.database import SessionLocal
 from db.models import AgentRun
+
+from memory.db_memory import load_history, save_message
+from memory.user_memory import save_user_memory, load_user_memories
 
 
 graph = build_graph()
@@ -53,12 +58,10 @@ def format_sources(docs):
     sources = []
 
     for doc in docs or []:
-
         if isinstance(doc, dict):
             sources.append(
                 normalize_source(doc)
             )
-
         else:
             source_doc = {
                 "content": getattr(doc, "content", ""),
@@ -106,17 +109,79 @@ def save_agent_run(
         db.close()
 
 
-def run_agent(question: str, source: str | None = None):
+def auto_save_memory(question: str):
     """
-    运行完整 Multi-Agent 工作流，并记录执行日志
+    自动提取并保存长期记忆
+    """
+
+    try:
+        memory_result = extract_memory(
+            question
+        )
+
+        if (
+            memory_result.get("should_save")
+            and memory_result.get("memory")
+        ):
+            save_user_memory(
+                content=memory_result["memory"],
+                user_id="default",
+                memory_type=memory_result.get(
+                    "memory_type",
+                    "other"
+                ),
+                importance=memory_result.get(
+                    "importance",
+                    1
+                )
+            )
+
+    except Exception:
+        # 记忆提取失败不影响主流程
+        pass
+
+
+def run_agent(
+    question: str,
+    source: str | None = None,
+    translate: bool = False,
+    session_id: str | None = None
+):
+    """
+    运行完整 Multi-Agent 工作流，并记录执行日志。
+
+    支持：
+    1. 指定 source 检索
+    2. 英文翻译
+    3. session_id 多轮对话
+    4. 自动长期记忆
     """
 
     start_time = time.time()
 
     try:
+        history_text = ""
+
+        if session_id:
+            history_text = load_history(
+                session_id=session_id
+            )
+
+        # 自动提取长期记忆
+        auto_save_memory(
+            question
+        )
+
+        # 读取长期记忆
+        user_memory_text = load_user_memories(
+            user_id="default"
+        )
+
         result = graph.invoke({
             "question": question,
-            "source": source
+            "source": source,
+            "history": history_text,
+            "user_memory": user_memory_text
         })
 
         final_answer = (
@@ -124,6 +189,16 @@ def run_agent(question: str, source: str | None = None):
             or result.get("answer")
             or ""
         )
+
+        translated_answer = ""
+
+        if translate:
+            try:
+                translated_answer = translate_to_english(
+                    final_answer
+                )
+            except Exception:
+                translated_answer = ""
 
         docs = result.get("docs", [])
 
@@ -133,6 +208,19 @@ def run_agent(question: str, source: str | None = None):
         )
 
         sources = format_sources(docs)
+
+        if session_id:
+            save_message(
+                session_id=session_id,
+                role="user",
+                content=question
+            )
+
+            save_message(
+                session_id=session_id,
+                role="assistant",
+                content=final_answer
+            )
 
         save_agent_run(
             question=question,
@@ -147,7 +235,9 @@ def run_agent(question: str, source: str | None = None):
             "question": question,
             "decision": result.get("decision"),
             "answer": final_answer,
+            "answer_en": translated_answer,
             "latency_ms": latency_ms,
+            "session_id": session_id,
             "sources": sources
         }
 

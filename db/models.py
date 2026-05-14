@@ -149,3 +149,34 @@ class AgentRun(Base):
         DateTime,
         default=datetime.utcnow
     )
+from sqlalchemy import Column, Integer, Text, DateTime
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    session_id = Column(Text, index=True)
+
+    role = Column(Text)  # user / assistant
+
+    content = Column(Text)
+
+    created_at = Column(
+        DateTime,
+        default=datetime.utcnow
+    )
+class UserMemory(Base):
+    __tablename__ = "user_memories"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(String(100), index=True, default="default")
+
+    memory_type = Column(String(50), default="preference")
+    content = Column(Text, nullable=False)
+
+    importance = Column(Integer, default=1)
+    status = Column(String(50), default="active")
+
+    created_at = Column(DateTime, default=datetime.utcnow)

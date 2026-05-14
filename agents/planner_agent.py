@@ -13,7 +13,7 @@ def planner_agent(question: str):
 
     q = question.lower().strip()
 
-    # 0. 普通聊天：直接走 chat，避免为了“你好”调用 LLM 判断
+    # 0. 普通聊天
     chat_keywords = [
         "你好",
         "您好",
@@ -28,24 +28,7 @@ def planner_agent(question: str):
     if any(keyword in q for keyword in chat_keywords):
         return "chat"
 
-    # 1. 工具类问题：计算
-    tool_keywords = [
-        "计算",
-        "等于多少",
-        "+",
-        "-",
-        "*",
-        "/",
-        "乘",
-        "除",
-        "加",
-        "减"
-    ]
-
-    if any(keyword in question for keyword in tool_keywords):
-        return "tool"
-
-    # 2. 知识库检索类问题
+    # 1. 知识库 / API 检索类问题：必须优先于 tool
     retrieve_keywords = [
         "ai agent",
         "agent",
@@ -67,20 +50,45 @@ def planner_agent(question: str):
         "token",
         "权限",
         "用户",
+        "用户组",
+        "项目",
         "委托",
         "认证",
         "ak",
         "sk",
         "账号",
-        "项目",
         "区域",
         "请求路径",
         "请求参数",
-        "返回结果"
+        "返回结果",
+        "添加",
+        "创建",
+        "删除",
+        "查询",
+        "修改",
+        "绑定",
+        "授权"
     ]
 
     if any(keyword in q for keyword in retrieve_keywords):
         return "retrieve"
+
+    # 2. 工具类问题：计算
+    tool_keywords = [
+        "计算",
+        "等于多少",
+        "+",
+        "-",
+        "*",
+        "/",
+        "乘",
+        "除",
+        "加",
+        "减"
+    ]
+
+    if any(keyword in question for keyword in tool_keywords):
+        return "tool"
 
     # 3. 兜底：让 LLM 判断
     prompt = f"""
@@ -98,17 +106,12 @@ def planner_agent(question: str):
 例如：
 - AI Agent 有哪些核心模块？
 - RAG 是什么？
-- 根据知识库总结内容
-- 文档里提到了什么？
 - 华为云 IAM Token 怎么获取？
+- 添加 IAM 用户到用户组
 - 创建 IAM 用户使用哪个接口？
 
 3. CHAT
 适合：普通闲聊，不需要知识库和工具。
-例如：
-- 你好
-- 你是谁
-- 今天天气不错
 
 用户问题：
 {question}
@@ -135,5 +138,4 @@ TOOL 或 RETRIEVE 或 CHAT
         return "chat"
 
     except Exception:
-        # 兜底模型判断失败时，默认走 chat，避免系统直接 500
         return "chat"

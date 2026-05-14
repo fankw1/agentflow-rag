@@ -15,11 +15,13 @@ source: str | None
 
 class GraphState(TypedDict):
     question: str
+    history: str
     decision: str
     docs: list
     context: str
     answer: str
     reviewed_answer: str
+    user_memory: str
 
 
 def planner_node(state):
@@ -49,9 +51,12 @@ def retriever_node(state):
 
 
 def writer_node(state):
+
     answer = writer_agent(
         question=state["question"],
-        context=state.get("context", "")
+        context=state.get("context", ""),
+        history=state.get("history", ""),
+        user_memory=state.get("user_memory", "")
     )
 
     return {
@@ -80,6 +85,7 @@ def reviewer_node(state):
         return {
             "reviewed_answer": state.get("answer", "")
         }
+
 
 def tool_node(state):
     answer = tool_agent(

@@ -18,6 +18,12 @@ from rag.vector_store import build_vector_store, get_collection
 
 from db.database import SessionLocal
 from db.models import Document, AgentRun
+from db.database import SessionLocal
+from db.models import ConversationMessage
+from sqlalchemy import func
+
+from memory.user_memory import save_user_memory
+from db.models import UserMemory
 
 app = FastAPI(
     title="AgentFlow-RAG",
@@ -53,10 +59,18 @@ class RagMemoryRequest(BaseModel):
     question: str
     session_id: str
 
-
 class AgentRequest(BaseModel):
     question: str
     source: str | None = None
+    translate: bool = False
+    session_id: str | None = None
+
+class MemoryRequest(BaseModel):
+    content: str
+    user_id: str = "default"
+    memory_type: str = "preference"
+    importance: int = 1
+
 
 @app.get("/")
 def root():
@@ -106,7 +120,9 @@ def agent_run(req: AgentRequest):
 
         result = run_agent(
             question=req.question,
-            source=req.source
+            source=req.source,
+            translate=req.translate,
+            session_id=req.session_id
         )
 
         logger.info(
@@ -315,6 +331,7 @@ def list_db_documents():
         logger.exception("/db/documents 接口异常")
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.get("/db/agent-runs")
 def list_agent_runs(limit: int = 20):
     try:
@@ -352,6 +369,8 @@ def list_agent_runs(limit: int = 20):
     except Exception as e:
         logger.exception("/db/agent-runs 接口异常")
         raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/db/metrics")
 def db_metrics():
     try:
@@ -415,4 +434,136 @@ def db_metrics():
 
     except Exception as e:
         logger.exception("/db/metrics 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
+@app.get("/chat/sessions")
+def get_sessions():
+
+    db = SessionLocal()
+
+    try:
+        rows = (
+            db.query(
+                ConversationMessage.session_id,
+                func.min(
+                    ConversationMessage.id
+                ).label("first_id")
+            )
+            .group_by(
+                ConversationMessage.session_id
+            )
+            .all()
+        )
+
+        sessions = []
+
+        for row in rows:
+
+            first_msg = (
+                db.query(ConversationMessage)
+                .filter(
+                    ConversationMessage.id == row.first_id
+                )
+                .first()
+            )
+
+            title = "新会话"
+
+            if first_msg:
+                title = first_msg.content[:30]
+
+            sessions.append({
+                "session_id": row.session_id,
+                "title": title
+            })
+
+        return sessions
+
+    finally:
+        db.close()
+
+
+@app.get("/chat/history")
+def get_history(session_id: str):
+    db = SessionLocal()
+
+    try:
+        msgs = (
+            db.query(ConversationMessage)
+            .filter(
+                ConversationMessage.session_id == session_id
+            )
+            .order_by(
+                ConversationMessage.id.asc()
+            )
+            .all()
+        )
+
+        result = []
+
+        for m in msgs:
+            result.append({
+                "role": m.role,
+                "content": m.content
+            })
+
+        return result
+
+    finally:
+        db.close()
+
+@app.post("/memory/user")
+def add_user_memory(req: MemoryRequest):
+    try:
+        memory = save_user_memory(
+            content=req.content,
+            user_id=req.user_id,
+            memory_type=req.memory_type,
+            importance=req.importance
+        )
+
+        return {
+            "message": "长期记忆保存成功",
+            "id": memory.id,
+            "content": memory.content
+        }
+
+    except Exception as e:
+        logger.exception("/memory/user 接口异常")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/memory/user")
+def list_user_memory(user_id: str = "default"):
+    try:
+        db = SessionLocal()
+
+        try:
+            memories = (
+                db.query(UserMemory)
+                .filter(UserMemory.user_id == user_id)
+                .filter(UserMemory.status == "active")
+                .order_by(UserMemory.importance.desc(), UserMemory.id.desc())
+                .all()
+            )
+
+            return {
+                "memories": [
+                    {
+                        "id": m.id,
+                        "user_id": m.user_id,
+                        "memory_type": m.memory_type,
+                        "content": m.content,
+                        "importance": m.importance,
+                        "created_at": m.created_at.isoformat()
+                        if m.created_at else None
+                    }
+                    for m in memories
+                ],
+                "count": len(memories)
+            }
+
+        finally:
+            db.close()
+
+    except Exception as e:
+        logger.exception("/memory/user 查询异常")
         raise HTTPException(status_code=500, detail=str(e))
